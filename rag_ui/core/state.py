@@ -159,6 +159,16 @@ def token() -> str:
     return st.session_state.auth["token"]
 
 
+def log_event(kind: str, course: str, lecture: Optional[int] = None, text: str = "") -> None:
+    """Note that the student asked about the course (personalization: a small "struggling with this
+    topic" signal). Silent: a failure never interrupts studying."""
+    try:
+        if st.session_state.get("auth") and course:
+            api.log_event(token(), kind, course, lecture, text)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def log_out(reason: Optional[str] = None) -> None:
     """Forget the session (the backend token is dropped too) and show the login page."""
     if st.session_state.auth:

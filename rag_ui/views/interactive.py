@@ -15,7 +15,7 @@ from core import api_client as api
 from core import styles
 from core.ui_components import page_header
 from core.board import fix_markdown
-from core.state import BeyondStream, cached_courses, cached_documents, invalidate, mmss, safe, split_beyond
+from core.state import BeyondStream, cached_courses, cached_documents, invalidate, log_event, mmss, safe, split_beyond
 from core.video_player import moment, player
 
 page_header("Interactive Learning", "Study mode", "Read a document or watch a lecture with the study buddy at your side.", "menu_book")
@@ -397,6 +397,8 @@ if panel is not None:
                 if answer:
                     total = perf_counter() - t0
                     chat.append({"role": "user", "content": shown})
+                    if mode == "ask":   # personalization: a question about this document's topic
+                        log_event("study", d["course"], d.get("lecture"), question)
                     main, beyond = split_beyond(answer)
                     # only the document-based part goes back to the model as conversation history
                     chat.append({"role": "assistant", "content": main or answer, "beyond": beyond,

@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 
 import streamlit as st
 from core import api_client as api
-from core.state import cached_courses, cached_documents, log_out, token
+from core.state import cached_courses, log_out, token
 
 ss = st.session_state
 # course tiles: (strong, soft) pairs from the logo palette, so each course keeps a calm colour of its own
@@ -42,9 +42,8 @@ tests = (data or {}).get("tests", [])
 summary = (data or {}).get("summary")
 try:
     courses = cached_courses()
-    docs = cached_documents()
 except api.ApiError:
-    courses, docs = None, None
+    courses = None
 
 # --- greeting + streak + numbers ---
 hour = datetime.now().hour
@@ -130,13 +129,78 @@ else:
                 if b3.button("Study", key=f"study_{c['course']}", width="stretch"):
                     go("views/interactive.py", iv_course=c["course"])
 
-# --- totals ---
-st.markdown('<div class="section-title">Your study space</div>', unsafe_allow_html=True)
-m = st.columns(4, gap="medium")
-m[0].metric(":material/description: Documents", "—" if docs is None else len(docs))
-m[1].metric(":material/view_agenda: Indexed chunks", "—" if docs is None else sum(d["chunks"] for d in docs))
-m[2].metric(":material/forum: Questions asked", sum(1 for x in ss.chat if x["role"] == "user"))
-m[3].metric(":material/quiz: Practice questions", len(ss.questions))
+# --- personalization: the weakest topics, with a suggestion of what to do (the student decides) ---
+try:
+    prog = api.progress(token())["courses"]
+except api.ApiError:
+    prog = None
+
+
+def study_topic(t: dict, course: str) -> None:
+    """Open the document the topic comes from in Interactive Learning."""
+    if t.get("document"):
+        ss.pop(f"iv_week_{course}", None)
+        ss[f"iv_doc_{course}_None"] = f"{course}|{t['document']}"
+    go("views/interactive.py", iv_course=course)
+
+
+st.markdown('<div class="section-title">Topics to focus on</div>', unsafe_allow_html=True)
+focus = [(c["course"], t) for c in prog or [] for t in c["focus"]]
+focus.sort(key=lambda x: x[1]["mastery"])
+# no weak topic with enough answers yet: suggest the weak weeks instead
+weak_weeks = sorted([(c["course"], w) for c in prog or [] for w in c["lectures"] if w["status"] == "weak"],
+                    key=lambda x: x[1]["mastery"])
+with st.container(border=True, key="card_focus"):
+    if prog is None:
+        st.caption("Your progress could not be loaded right now.")
+    elif not focus and weak_weeks:
+        for i, (course, w) in enumerate(weak_weeks[:3]):
+            a, b = st.columns([3, 2], vertical_alignment="center")
+            a.markdown(f"**{html.escape(course)} · Lecture {w['lecture']}**  \n"
+                       f"<span style='opacity:.7'>{w['answers']} answers · not enough answers per topic yet"
+                       "</span>", unsafe_allow_html=True)
+            a.progress(max(w["mastery"], 2) / 100, text=f"{w['mastery']}% mastery")
+            b1, b2 = b.columns(2)
+            if b1.button("Practise", key=f"fw_prac_{i}", width="stretch", help="Questions on this lecture"):
+                ss.pop("qg_topic", None)
+                go("views/question_gen.py", qg_course=course, qg_lecture=w["lecture"])
+            if b2.button("Study", key=f"fw_study_{i}", width="stretch", help="Open this lecture's material"):
+                ss[f"iv_week_{course}"] = w["lecture"]
+                go("views/interactive.py", iv_course=course)
+        st.caption("Suggested from your practice answers in each lecture. Answer 3 or more questions on a "
+                   "topic to get topic suggestions. Only you can see this.")
+    elif not focus:
+        enough = any(t["status"] != "not_enough_data" for c in prog for t in c["topics"])
+        no_topics = [c for c in (courses or []) if c["course"] not in {p["course"] for p in prog if p["has_topics"]}]
+        st.markdown('<div class="continue"><div class="i"><span class="mi">insights</span></div><div><div class="t">'
+                    + ("Nothing to worry about right now" if enough else "Not enough data yet")
+                    + '</div><div class="d">'
+                    + ("All the topics you practised are above 70%. Keep practising to stay there."
+                       if enough else "Answer a few practice questions; after 3 answers on a topic you will see "
+                                      "how well you know it and which topics to revisit.")
+                    + '</div></div></div>', unsafe_allow_html=True)
+        if no_topics:
+            st.caption(f"Topics are not listed yet for: {', '.join(c['course'] for c in no_topics)}. "
+                       "List them once in Settings → Topics so practice answers can be grouped by topic.")
+    else:
+        for i, (course, t) in enumerate(focus[:3]):
+            a, b = st.columns([3, 2], vertical_alignment="center")
+            where = course + (f" · Lecture {t['lecture']}" if t.get("lecture") else "")
+            a.markdown(f"**{html.escape(t['topic'])}**  \n"
+                       f"<span style='opacity:.7'>{html.escape(where)} · {t['answers']} answers"
+                       + (f" · asked about {t['questions_asked']}×" if t["questions_asked"] else "")
+                       + "</span>", unsafe_allow_html=True)
+            a.progress(max(t["mastery"], 2) / 100, text=f"{t['mastery']}% mastery")
+            b1, b2, b3 = b.columns(3)
+            if b1.button("Practise", key=f"fx_prac_{i}", width="stretch", help="Questions on this topic"):
+                ss["qg_topic"] = t["topic"]
+                go("views/question_gen.py", qg_course=course)
+            if b2.button("Study", key=f"fx_study_{i}", width="stretch", help="Open the material of this topic"):
+                study_topic(t, course)
+            if b3.button("Ask", key=f"fx_ask_{i}", width="stretch", help="Ask the course about it"):
+                go("views/qa.py", qa_course=course)
+        st.caption("Suggested from your practice answers (recent ones count more) and the questions you asked. "
+                   "Only you can see this.")
 
 st.markdown('<div class="privacy"><span class="mi">lock</span><span>Your course files are processed locally. Only a few short, relevant '
             'excerpts are ever sent to the language model.</span></div>', unsafe_allow_html=True)

@@ -1,4 +1,5 @@
-"""SQLite store for application records: student accounts, login sessions, practice tests and answers, past exams.
+"""SQLite store for application records: student accounts, login sessions, practice tests and answers, past exams,
+document topics and study events (personalization).
 
 Python standard library, one file at `database.path` (git-ignored: it holds password hashes and
 student answers). ChromaDB stays for what it is built for, vector search over course material.
@@ -48,6 +49,25 @@ CREATE TABLE IF NOT EXISTS exams (     -- past exams: style examples, not course
     text    TEXT NOT NULL,                -- extracted / pasted exam text
     style   TEXT NOT NULL                 -- JSON: summary, style_points, topics, mix, questions
 );
+CREATE TABLE IF NOT EXISTS topics (    -- personalization: main topics of each document (LLM, once)
+    course   TEXT NOT NULL,
+    document TEXT NOT NULL,
+    lecture  INTEGER,
+    topic    TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    created  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (    -- personalization: questions a student asked about a topic
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_no TEXT NOT NULL REFERENCES users(student_no) ON DELETE CASCADE,
+    time       TEXT NOT NULL,
+    kind       TEXT NOT NULL,             -- ask | study | explain_again
+    course     TEXT NOT NULL,
+    lecture    INTEGER,
+    topic      TEXT                       -- nearest course topic, or NULL
+);
+CREATE INDEX IF NOT EXISTS topics_course ON topics (course, document);
+CREATE INDEX IF NOT EXISTS events_student ON events (student_no, time);
 CREATE INDEX IF NOT EXISTS tests_student ON tests (student_no, created);
 CREATE INDEX IF NOT EXISTS attempts_test ON attempts (test_id, question_id);
 """

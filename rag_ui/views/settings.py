@@ -74,3 +74,50 @@ else:
             st.session_state.cfg = backend_defaults(); st.rerun()
     with bench:
         benchmark_panel.render()
+
+# --- personalization: the main topics of each document (one LLM call per document, once) ---
+st.subheader("Topics")
+st.caption("Practice answers are grouped by topic on My Results and the weakest topics are suggested on the "
+           "Overview. The topics of each document are listed once by the language model from a few short "
+           "excerpts; similar topics of a course share one name. Documents added later need **List topics** again.")
+from core import api_client as api  # noqa: E402
+from core.state import cached_courses  # noqa: E402
+courses = safe(cached_courses) or []
+if courses:
+    t1, t2, t3 = st.columns([3, 1, 1], vertical_alignment="bottom")
+    tc = t1.selectbox("Course", [x["course"] for x in courses], key="topics_course")
+    new = t2.button("List topics", icon=":material/category:", width="stretch",
+                    help="For the documents of this course that have no topics yet")
+    again = t3.button("Re-list all", icon=":material/refresh:", width="stretch",
+                      help="List the topics of every document of this course again (replaces the current "
+                           "ones). Answers given before are matched to the new topics.")
+    if new or again:
+        with st.spinner("Reading a few excerpts of each document…"):
+            r = safe(api.extract_topics, tc, None, c["provider"], again)
+        if r is not None:
+            if r["failed"]:
+                st.warning("Could not list topics for: " + ", ".join(f"{d} ({e})" for d, e in r["failed"].items()))
+            if r["topics"]:
+                st.success(f"Topics listed for {len(r['topics'])} document(s); "
+                           f"{r.get('retagged', 0)} earlier question(s) matched to them.")
+            elif not r["failed"]:
+                st.info("Every document of this course already has its topics.")
+    listed = safe(api.topics, tc) or []
+    if listed:
+        by_topic = {}
+        for t in listed:
+            row = by_topic.setdefault(t["topic"], {"Topic": t["topic"], "Lectures": set(), "Documents": []})
+            if t["lecture"]:
+                row["Lectures"].add(t["lecture"])
+            row["Documents"].append(t["document"])
+        rows = [{**r, "Lectures": ", ".join(map(str, sorted(r["Lectures"]))), "Documents": ", ".join(r["Documents"])}
+                for r in by_topic.values()]
+        st.caption(f"{len(rows)} topics from {len({t['document'] for t in listed})} documents")
+        st.dataframe(rows, hide_index=True, width="stretch",
+                     column_config={"Topic": st.column_config.TextColumn(width="medium"),
+                                    "Lectures": st.column_config.TextColumn(width="small"),
+                                    "Documents": st.column_config.TextColumn(width="large")})
+    else:
+        st.caption("No topics listed for this course yet.")
+else:
+    st.caption("Upload course material first.")

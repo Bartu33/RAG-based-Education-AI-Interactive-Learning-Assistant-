@@ -62,12 +62,34 @@ def past_exams(course):
     return exams
 
 
+def weak_topics(course):
+    """The student's topics under 70% in this course, weakest first (personalization)."""
+    try:
+        data = api.progress(token(), course)["courses"]
+    except api.ApiError:
+        return []
+    return [t["topic"] for c in data for t in sorted(c["topics"], key=lambda t: t["mastery"] or 0)
+            if t["status"] == "weak"]
+
+
+def use_weak():
+    if st.session_state.get("qg_weak"):
+        st.session_state.qg_topic = st.session_state.qg_weak
+
+
 with st.container(border=True, key="qg_setup"):
     course, lecture = course_picker("qg")
     exams = past_exams(course)
     c1, c2 = st.columns(2)
     diff = c1.select_slider("Difficulty", ["Easy", "Medium", "Hard"], "Medium")
-    topic = c2.text_input("Focus topic (optional)", placeholder="e.g. sampling theorem, Fourier transform",
+    weak = weak_topics(course)
+    if weak:
+        c2.selectbox("From my weak topics", [None] + weak, key="qg_weak", on_change=use_weak,
+                     format_func=lambda t: "Choose a topic to revise…" if t is None else t,
+                     help="Topics where your recent practice answers were below 70%. Picking one fills the "
+                          "focus topic below.")
+    topic = c2.text_input("Focus topic (optional)", key="qg_topic",
+                          placeholder="e.g. sampling theorem, Fourier transform",
                           help="Questions are generated from the parts of the course about this topic. "
                                "Leave empty for a mix from the whole course / lecture.")
     style = st.radio("Question style", ["Course material", "Like the past exams"], horizontal=True,

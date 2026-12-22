@@ -262,6 +262,27 @@ Tests newest first, each with its questions and the latest attempt per question 
 ```
 `DELETE` → `{"deleted_tests": 3}`. Everything lives in SQLite at `database.path` (`data/app.db`, git-ignored).
 
+### Personalization: `GET /topics`, `POST /topics/extract`, `POST /me/events`, `GET /me/progress`, `DELETE /me/events`
+Topics are the main topics of each document, listed once by the LLM from up to 12 sampled excerpts
+(`backend/personalization.py`). Generated questions carry the nearest topic (`topic`, BGE-m3
+similarity, no LLM call; `null` when nothing is close) and the `lecture` of their source.
+- `GET /topics?course=` → `{"topics": [{"course", "document", "lecture", "topic"}]}`
+- `POST /topics/extract` `{"course", "document"?, "refresh"?, "provider"?}` →
+  `{"topics": {"L3.pdf": ["Sampling theorem", ...]}, "failed": {}, "retagged": 12}`; 3-5 broad topics per
+  document. Without `document` only the documents that have no topics yet; `refresh: true` lists every
+  document of the course again (replacing its topics). A new topic that is the same as one already listed
+  for the course (the LLM is shown those names, and BGE-m3 similarity ≥ 0.80) keeps the existing name.
+  Afterwards the stored questions of the course's tests are matched to the topics again (`retagged` =
+  questions whose topic changed). Unknown document → `404`.
+- `POST /me/events` (logged in) `{"kind": "ask" | "study" | "explain_again", "course", "lecture"?, "text"}` →
+  `{"topic": "Aliasing" | null}`. Only the kind, course, lecture and matched topic are stored, not the text.
+- `GET /me/progress?course=` (logged in) → per course `topics` and `lectures` with
+  `{"answers", "questions_asked", "mastery": 0-100 | null, "status": "ok" | "weak" | "not_enough_data"}`
+  and `focus` (up to 3 weakest topics). Mastery = recency-weighted share of correct answers (open
+  answers: rubric / 100, half-life 14 days), minus 2 points per question asked about the topic in
+  the last 14 days (at most 10). Fewer than 3 answers → `not_enough_data`; under 70 → `weak`.
+- `DELETE /me/events` (logged in) → `{"deleted_events": 4}`.
+
 ### Lecture videos: `POST /videos` (multipart/form-data), `GET /videos/jobs/{id}`, `GET /videos/status`
 `POST /videos` takes `file` (mp4 / mkv / avi), `course`, `lecture`; the file is saved like an
 `/ingest` upload and transcribed in the background (faster-whisper, `video_upload.beam_size`). The

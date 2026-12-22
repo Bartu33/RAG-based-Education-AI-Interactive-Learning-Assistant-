@@ -323,3 +323,30 @@ def history(token: str) -> dict:
 
 def clear_history(token: str) -> dict:
     return _call("DELETE", "/history", headers=_auth(token))
+
+
+# --- personalization (topics, progress per topic / lecture) ---
+def topics(course: Optional[str] = None) -> list[dict]:
+    return _call("GET", "/topics", params={"course": course} if course else None)["topics"]
+
+
+def extract_topics(course: str, document: Optional[str] = None, provider: Optional[str] = None,
+                   refresh: bool = False) -> dict:
+    """{"topics": {document: [topic, ...]}, "failed": {document: reason}, "retagged": n}: one LLM call
+    per document. refresh=True lists every document of the course again."""
+    return _call("POST", "/topics/extract", json={"course": course, "document": document, "provider": provider,
+                                                  "refresh": refresh}, timeout=LONG)
+
+
+def log_event(token: str, kind: str, course: str, lecture: Optional[int] = None, text: str = "",
+              topic: Optional[str] = None) -> dict:
+    return _call("POST", "/me/events", json={"kind": kind, "course": course, "lecture": lecture,
+                                             "text": text, "topic": topic}, headers=_auth(token))
+
+
+def progress(token: str, course: Optional[str] = None) -> dict:
+    return _call("GET", "/me/progress", params={"course": course} if course else None, headers=_auth(token))
+
+
+def clear_events(token: str) -> dict:
+    return _call("DELETE", "/me/events", headers=_auth(token))

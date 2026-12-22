@@ -145,10 +145,11 @@ def generate_questions(course: str, lecture: Optional[int], types: Optional[list
                     "question": q["question"], "options": q.get("options") if fmt == "mcq" else None,
                     "correct_answer": q["correct_answer"],
                     "explanation": q.get("explanation", ""), "source": format_location(meta),
-                    "kind": kind, "final_answer": final_answer})
+                    "kind": kind, "final_answer": final_answer, "lecture": meta.get("lecture")})
         ref = q.get("similar_to")
         if examples and isinstance(ref, int) and 1 <= ref <= len(examples):
             ex = examples[ref - 1]
             out[-1]["style_ref"] = f"{ex['exam']}: {ex['text'][:120]}{'…' if len(ex['text']) > 120 else ''}"
     out.sort(key=lambda q: FORMAT_ORDER.index(_canonical(q["type"])))  # grouped like the request
-    return out
+    from backend.personalization import tag_questions
+    return tag_questions(course, out)   # topic of each question (My Results progress); never fails

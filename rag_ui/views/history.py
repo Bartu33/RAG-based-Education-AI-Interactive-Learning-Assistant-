@@ -47,6 +47,59 @@ courses = sorted({t["course"] for t in tests})
 course = st.selectbox("Course", ["All courses"] + courses) if len(courses) > 1 else "All courses"
 
 
+# --- progress per lecture (week) and per topic (personalization): one card with tables per course ---
+STATUS = {"weak": "🟠 Revise", "ok": "🟢 Good", "not_enough_data": "⚪ Need 3 answers"}
+
+
+def progress_table(items: list[dict], first: str, label, asked: bool = True) -> None:
+    order = {"weak": 0, "ok": 1, "not_enough_data": 2}
+    items = sorted(items, key=lambda it: (order[it["status"]], it["mastery"] or 0, -it["answers"]))
+    rows = [{first: label(it), "Mastery": it["mastery"], "Answers": f"{it['answers']}" +
+             (f" / 3" if it["status"] == "not_enough_data" else ""),
+             **({"Asked": it.get("questions_asked") or 0} if asked else {}), "Status": STATUS[it["status"]]}
+            for it in items]
+    st.dataframe(rows, hide_index=True, width="stretch",
+                 column_config={first: st.column_config.TextColumn(width="medium"),
+                                "Mastery": st.column_config.ProgressColumn(
+                                    "Mastery", min_value=0, max_value=100, format="%d%%",
+                                    help="Recent answers count more. Empty: fewer than 3 answers."),
+                                "Answers": st.column_config.TextColumn(width="small"),
+                                "Asked": st.column_config.NumberColumn(
+                                    "Asked", width="small", help="Questions you asked about it in the last 14 days"),
+                                "Status": st.column_config.TextColumn(width="small")})
+
+
+try:
+    prog = api.progress(token())["courses"]
+except api.ApiError:
+    prog = []
+prog = [p for p in prog if (course == "All courses" or p["course"] == course) and (p["lectures"] or p["topics"])]
+if prog:
+    progress_box = st.expander("Progress by week and topic", icon=":material/trending_up:", expanded=True)
+    progress_box.caption("Mastery = your recent answers on the week / topic (choice: right or wrong, open: rubric score). "
+               "Below 70% it is marked **Revise** and suggested on the Overview. Only you can see this.")
+    for p in prog:
+        with progress_box, st.container(border=True, key=f"prog_{p['course']}"):
+            st.markdown(f"#### {p['course']}")
+            weeks, topics = st.container(), st.container()   # stacked: each table gets the full width
+            with weeks:
+                st.markdown("**By week**")
+                if p["lectures"]:
+                    progress_table(p["lectures"], "Week", lambda it: f"Lecture {it['lecture']}", asked=False)
+                else:
+                    st.caption("No answers yet.")
+            with topics:
+                st.markdown("**By topic**")
+                if p["topics"]:
+                    progress_table(p["topics"], "Topic",
+                                   lambda it: it["topic"] + (f" · L{it['lecture']}" if it.get("lecture") else ""))
+                elif not p["has_topics"]:
+                    st.caption("Topics are not listed for this course yet (Settings → Topics), so answers are "
+                               "grouped by week only.")
+                else:
+                    st.caption("No answers matched to a topic yet.")
+
+
 def show_question(i: int, q: dict) -> None:
     a = q["attempt"]
     if a is None:

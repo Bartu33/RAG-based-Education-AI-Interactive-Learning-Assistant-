@@ -583,3 +583,77 @@ def history(student: str = Depends(current_student)):
 def clear_history(student: str = Depends(current_student)):
     from backend.evaluation.history import delete_history
     return {"deleted_tests": delete_history(student)}
+
+
+# --- personalization: topics of each document, the student's progress per topic / lecture ---
+class TopicsRequest(BaseModel):
+    course: str
+    document: Optional[str] = None             # one document; omitted: every document without topics
+    refresh: bool = False                      # with no document: list the topics of every document again
+    provider: Optional[str] = None
+
+
+class EventRequest(BaseModel):
+    kind: str                                  # ask | study | explain_again
+    course: str
+    lecture: Optional[int] = None
+    text: str = ""                             # the question asked (matched to a topic, not stored)
+    topic: Optional[str] = None
+
+
+@app.get("/topics")
+def topics(course: Optional[str] = None):
+    from backend.personalization import list_topics
+    return {"topics": list_topics(course)}
+
+
+@app.post("/topics/extract")
+def extract_topics(req: TopicsRequest):
+    """The LLM lists each document's main topics once (a few sampled excerpts per document)."""
+    from backend import personalization as pz
+    try:
+        if req.document:
+            docs = [req.document]
+        elif req.refresh:
+            docs = sorted({d["document"] for d in get_store().list_documents() if d["course"] == req.course})
+            pz.delete_topics(req.course)       # listed again in order, so later documents reuse names
+        else:
+            docs = pz.documents_without_topics(req.course)
+    except Exception as exc:  # noqa: BLE001
+        raise _http(exc)
+    done, failed = {}, {}
+    for d in docs:
+        try:
+            done[d] = pz.extract_topics(req.course, d, req.provider)
+        except LookupError as exc:
+            if req.document:
+                raise HTTPException(status_code=404, detail=str(exc))
+            failed[d] = str(exc)
+        except Exception as exc:  # noqa: BLE001
+            if req.document:
+                raise _http(exc)
+            failed[d] = str(exc)
+    # questions answered before are matched to the (new) topics, so no answer is lost
+    retagged = pz.retag_tests(req.course) if done else 0
+    return {"topics": done, "failed": failed, "retagged": retagged}
+
+
+@app.post("/me/events")
+def add_event(req: EventRequest, student: str = Depends(current_student)):
+    from backend.personalization import add_event as save
+    try:
+        return {"topic": save(student, req.kind, req.course, req.lecture, req.text, req.topic)}
+    except ValueError as exc:
+        raise _http(exc)
+
+
+@app.get("/me/progress")
+def my_progress(course: Optional[str] = None, student: str = Depends(current_student)):
+    from backend.personalization import progress
+    return progress(student, course)
+
+
+@app.delete("/me/events")
+def clear_events(student: str = Depends(current_student)):
+    from backend.personalization import delete_student_data
+    return {"deleted_events": delete_student_data(student)}

@@ -4,7 +4,7 @@ from core import styles
 from core.ui_components import empty_state, page_header, source_chips_html, source_card_html
 from core import api_client as api
 from core import board
-from core.state import course_picker, feedback_widget, label_for, mmss
+from core.state import course_picker, feedback_widget, label_for, log_event, mmss
 page_header("Q&A", "Context-grounded answers", "Ask about your course. Every answer shows the page, slide or minute it comes from.", "forum")
 
 # This page uses the full width: the content starts at the same left edge as on every other page
@@ -120,6 +120,7 @@ if q:
             st.error(f"Backend error: {exc}")
         else:
             st.session_state.chat.append({"role": "user", "content": q})
+            log_event("ask", course, lecture, q)   # personalization: which topics the student asks about
             mid = uuid.uuid4().hex[:12]
             st.session_state.chat.append({"role": "assistant", "content": r["answer"], "mid": mid,
                                           "question": q, "course": course, **r})

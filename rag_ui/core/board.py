@@ -19,7 +19,7 @@ import time
 import streamlit as st
 
 from core import api_client as api
-from core.state import mmss
+from core.state import log_event, mmss
 
 WORD_DELAY_S = 0.045   # speech: one word after the other
 BEAT_PAUSE_S = 0.7     # pause after each step, before the next line is pointed at / written
@@ -313,6 +313,7 @@ def render(m: dict, course: str) -> None:
         if not animate and b["view"] in ("whiteboard", "page"):
             if btn.button("Explain again", key=f"again_{mid}", icon=":material/replay:"):
                 ss.board_shown.discard(mid)
+                log_event("explain_again", m.get("course") or course, m.get("lecture"), m.get("question", ""))
                 if b.get("video"):
                     ss.board_focus = mid
                 st.rerun()
