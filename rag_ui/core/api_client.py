@@ -34,6 +34,9 @@ def _http() -> httpx.Client:
 
 
 def _call(method: str, path: str, **kwargs):
+    if not isinstance(_http(), httpx.Client):
+        # the tests' Starlette TestClient (httpx2 based) rejects an httpx.Timeout and has no network to wait on
+        kwargs.pop("timeout", None)
     try:
         r = _http().request(method, path, **kwargs)
     except (httpx.ConnectError, httpx.ConnectTimeout):
