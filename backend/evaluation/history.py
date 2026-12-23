@@ -12,7 +12,7 @@ from typing import Optional
 from backend.db import LOCK, connect
 
 _QUESTION_KEYS = ("id", "type", "difficulty", "question", "options", "correct_answer", "explanation", "source",
-                  "style_ref", "kind", "final_answer", "topic", "lecture")
+                  "style_ref", "kind", "final_answer", "topic", "lecture", "figure", "figure_question")
 
 
 def _now() -> str:

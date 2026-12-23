@@ -49,6 +49,10 @@ Read-only settings from `config.yaml` that the UI shows or uses as defaults.
 ### `DELETE /courses/{course}?lecture=1`
 `lecture` is optional (omit it to remove the whole course). → `{"deleted": 93}` (chunks removed).
 
+### `DELETE /documents?course=CENG336&document=Chapter_1.pdf`
+Removes one document from a course (all its lectures) and its topics. → `{"deleted": 93}`; `404` when it is
+not indexed there.
+
 ### `DELETE /index`
 Empties the collection. → `{"cleared": true}`
 
@@ -183,9 +187,28 @@ open-ended answers come here (from the Question Generation page, with the model 
    {"name": "Course terminology", "weight": 0.2, "score": 0.61},
    {"name": "Completeness", "weight": 0.1, "score": 0.7}
  ],
- "feedback": ["...", "..."], "source": "Chapter_1.pdf, p. 39", "follow_up_question": "..."}
+ "feedback": ["...", "..."], "source": "Chapter_1.pdf, p. 39", "follow_up_question": "...",
+ "relevance": 0.9}
 ```
 `course` is required: the evaluation retrieves the course context first.
+`relevance` (0-1): how far the answer addresses this question. Below 0.7 the total is scaled down in
+proportion (0 → 0 points), so correct statements about another topic earn nothing. Course terminology
+compares the answer with the model answer and the two best excerpts; the embedding similarity is
+rescaled above 0.35 (the similarity of unrelated texts).
+
+### Questions about figures (`POST /generate`)
+Optional `"figures": 0-5` in the request adds questions about the diagrams / graphs / tables of the
+PDF pages and slides: the figure is cut out and sent with the page text to a model that reads images
+(`llm.vision` in config.yaml; privacy mode uses only a local one). These questions carry
+`"figure"` and `"figure_question": true`. The response also has `"notes"`: why fewer of them came back
+(few figures in the material, no image model, answer check). Each question is checked by a second call that
+looks at the figure and solves the question without the answer key; unconfirmed ones are dropped.
+
+### `GET /figure?course=&document=&page=`
+PNG of the main figure (picture, diagram, table drawing) of a PDF page or slide, cut out so the page
+text is not shown. Generated questions that refer to a figure carry `"figure": {"document", "page"}`;
+the UI shows this image next to them. A question that refers to a figure its source page does not
+have, or to an exam ("in the midterm"), is not returned. No figure on the page → `404`.
 
 ### `POST /benchmark`
 ```json

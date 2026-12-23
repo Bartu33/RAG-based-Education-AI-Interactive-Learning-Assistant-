@@ -3,8 +3,9 @@ import pandas as pd, streamlit as st
 from core import styles
 from core.ui_components import page_header
 from core.board import fix_markdown
+from core.steps import as_list
 from core import api_client as api
-from core.state import log_out, token
+from core.state import log_out, show_figure, token
 page_header("My Results", "Practice history", "Every test you took, with your answers, the correct ones and the feedback.", "insights")
 
 try:
@@ -100,7 +101,7 @@ if prog:
                     st.caption("No answers matched to a topic yet.")
 
 
-def show_question(i: int, q: dict) -> None:
+def show_question(i: int, q: dict, course: str) -> None:
     a = q["attempt"]
     if a is None:
         mark = ":gray[:material/radio_button_unchecked:]"
@@ -112,6 +113,8 @@ def show_question(i: int, q: dict) -> None:
     score = f" · {a['score']}/100" if a and a["score"] is not None else ""
     st.markdown(f"{mark} **{i}.** " + fix_markdown(q["question"]))
     st.caption(f"{q['type']}{score}" + (f" · answered {a['tries']} times, latest shown" if a and a["tries"] > 1 else ""))
+    if q.get("figure"):
+        show_figure(course, q["figure"])
     if q.get("options"):
         st.write("  \n".join(f"{k}) {o}" for k, o in zip("ABCD", q["options"])))
     left, right = st.columns(2)
@@ -127,7 +130,7 @@ def show_question(i: int, q: dict) -> None:
         st.markdown("**Correct answer**")
         st.success(fix_markdown(q["correct_answer"]))
     if q.get("explanation"):
-        st.markdown(fix_markdown(q["explanation"]))
+        st.markdown(fix_markdown(as_list(q["explanation"])))
     if a and a["feedback"]:
         st.markdown("**Feedback you received**")
         st.write("  \n".join(f"• {f}" for f in a["feedback"]))
@@ -146,7 +149,7 @@ for t in tests:
         for i, q in enumerate(t["questions"], 1):
             if i > 1:
                 st.divider()
-            show_question(i, q)
+            show_question(i, q, t["course"])
 
 # --- export / clear ---
 st.divider()

@@ -1,9 +1,10 @@
-import html, json, uuid, streamlit as st
+import json, uuid, streamlit as st
 from core import styles
 from core.ui_components import empty_state, page_header
 from core.board import fix_markdown
+from core.steps import as_list, steps_of
 from core import api_client as api
-from core.state import QTYPES, course_picker, is_choice, record_attempt, render_evaluation, safe, token
+from core.state import QTYPES, course_picker, is_choice, record_attempt, render_evaluation, safe, show_figure, token
 page_header("Question Generation", "Practice", "Practice tests generated from your course material, checked on the spot.", "quiz")
 MAX_PER_TYPE, MAX_TOTAL = 10, 20   # same limits as backend/tasks/question_gen.py
 FMT_OF = dict(zip(QTYPES, ("mcq", "tf", "short", "concept")))
@@ -112,15 +113,19 @@ with st.container(border=True, key="qg_setup"):
         st.session_state.setdefault(f"qg_n_{t}", defaults[t])
     counts = {t: col.number_input(t, 0, MAX_PER_TYPE, key=f"qg_n_{t}")
               for col, t in zip(st.columns(len(QTYPES)), QTYPES)}
-    n = sum(counts.values())
+    fig = st.number_input("Questions about figures (extra)", 0, 5, key="qg_n_fig",
+                          help="Questions about the diagrams, graphs and tables of the slides / PDFs, shown next to "
+                               "the figure. Written by a model that reads images; each answer is checked a second time.")
+    n = sum(counts.values()) + fig
     st.caption(f"Total: **{n}** question{'s' if n != 1 else ''} (at most {MAX_TOTAL} per test)")
     exam_style = style == "Like the past exams"
     if st.button("Generate questions", type="primary",
                  disabled=not 0 < n <= MAX_TOTAL or (exam_style and not chosen)):
         with st.spinner(f"Retrieving context and generating {n} questions…"):
+            notes = []
             qs = safe(api.generate_questions, course, lecture, {t: k for t, k in counts.items() if k},
                       diff, st.session_state.cfg["provider"], topic.strip() or None,
-                      [e["id"] for e in chosen] if exam_style else None)
+                      [e["id"] for e in chosen] if exam_style else None, fig, notes)
         if qs is not None:
             # one generated set = one test in My Results; its questions are stored with it
             test_id = safe(api.create_test, token(), course, lecture, diff, qs) if qs else None
@@ -130,11 +135,15 @@ with st.container(border=True, key="qg_setup"):
             st.session_state.checked, st.session_state.graded = {}, {}
             for k in [k for k in st.session_state if str(k).startswith(("pick_", "txt_"))]:
                 del st.session_state[k]  # fresh answer widgets for the new set
-            got = {t: sum(1 for q in qs if q["type"] == t) for t in counts}
+            got = {t: sum(1 for q in qs if q["type"] == t and not q.get("figure_question")) for t in counts}
             missing = [f"{counts[t] - got[t]} {t}" for t in counts if got[t] < counts[t]]
             if missing:
-                st.warning(f"{n - len(qs)} of {n} questions could not be used (the model returned them in an "
-                           f"invalid format): {', '.join(missing)}. Generate again to get a full set.")
+                lost = sum(counts[t] - got[t] for t in counts if got[t] < counts[t])
+                st.warning(f"{lost} of {n - fig} questions could not be used (invalid format, or they pointed "
+                           f"at something the student cannot see): {', '.join(missing)}. Generate again to get "
+                           "a full set.")
+            for note in notes:
+                st.info(note, icon=":material/image:")
 qs = st.session_state.questions
 checked, graded = st.session_state.checked, st.session_state.graded
 
@@ -183,7 +192,31 @@ def mark_tiles(qid: str, labels: list, pick, right, correct: bool) -> None:
 
 
 def explanation(q):
-    st.markdown(fix_markdown(q["explanation"])); st.caption(f":material/attach_file: {q['source']}")
+    """The worked explanation, one step per line (models sometimes run the steps into one line)."""
+    st.markdown(fix_markdown(as_list(q["explanation"]))); st.caption(f":material/attach_file: {q['source']}")
+
+
+def solution(q):
+    """The worked solution one step at a time (like the Q&A board); the answer comes last."""
+    steps = steps_of(q.get("explanation", ""))
+    key = f"steps_{q['id']}"
+    shown = min(st.session_state.get(key, 1), len(steps)) if steps else 0
+    for n, text in enumerate(steps[:shown], 1):
+        st.markdown(f'<div class="q-head"><span class="q-num">{n}</span><span class="pill">Step {n} of '
+                    f'{len(steps)}</span></div>', unsafe_allow_html=True)
+        st.markdown(fix_markdown(text))
+    if shown < len(steps):
+        a, b, _ = st.columns([1, 1, 3])
+        if a.button("Next step", key=f"next_{q['id']}", icon=":material/arrow_downward:", type="primary"):
+            st.session_state[key] = shown + 1; st.rerun()
+        if b.button("Show all", key=f"all_{q['id']}"):
+            st.session_state[key] = len(steps); st.rerun()
+        return
+    st.markdown("**Answer**")
+    st.success(fix_markdown(q["correct_answer"]))
+    if q.get("final_answer"):
+        st.markdown(f"**Result:** {fix_markdown(q['final_answer'])}")
+    st.caption(f":material/attach_file: {q['source']}")
 
 
 for i, q in enumerate(qs, 1):
@@ -192,6 +225,8 @@ for i, q in enumerate(qs, 1):
                     f'<span class="pill">{q["difficulty"]}</span></div>', unsafe_allow_html=True)
         text = fix_markdown(q["question"])   # a displayed formula cannot sit inside a heading
         st.markdown(text if "$$" in text else f"##### {text}")
+        if q.get("figure"):
+            show_figure(q["course"], q["figure"])
         if q.get("style_ref"):
             st.caption(f":material/history_edu: In the style of {q['style_ref']}")
         if is_choice(q):
@@ -216,8 +251,9 @@ for i, q in enumerate(qs, 1):
                     st.markdown('<div class="q-ok"><span class="big"><span class="mi">check_circle</span> Correct</span>Nicely done!</div>',
                                 unsafe_allow_html=True)
                 else:
-                    st.markdown(f'<div class="q-bad"><span class="big"><span class="mi">cancel</span> Not quite</span>The correct answer is '
-                                f'<b>{html.escape(str(right))}</b>.</div>', unsafe_allow_html=True)
+                    # Markdown, not HTML: an answer with a formula ($f'(x)=1$) must render as math
+                    st.error(f"**Not quite.** The correct answer is **{fix_markdown(str(right))}**",
+                             icon=":material/cancel:")
                 explanation(q)
                 if st.button("Try again", key=f"retry_{q['id']}"):
                     checked.pop(q["id"]); st.session_state.pop(f"pick_{q['id']}", None); st.rerun()
@@ -241,10 +277,11 @@ for i, q in enumerate(qs, 1):
                             st.rerun()
             else:
                 render_evaluation(result, result.get("rid"), q["question"])
-                with st.expander("Model answer"):
-                    st.success(fix_markdown(q["correct_answer"])); explanation(q)
+                with st.expander("Step-by-step solution", icon=":material/stairs:"):
+                    solution(q)
                 if st.button("Try again", key=f"retry_{q['id']}"):
-                    graded.pop(q["id"]); st.session_state.pop(f"txt_{q['id']}", None); st.rerun()
+                    graded.pop(q["id"]); st.session_state.pop(f"txt_{q['id']}", None)
+                    st.session_state.pop(f"steps_{q['id']}", None); st.rerun()
 if not qs:
     empty_state("No questions yet", "Pick a course, choose how many questions of each type you want and press "
                 "<b>Generate questions</b>. Choice questions are checked on the spot; open answers are scored "

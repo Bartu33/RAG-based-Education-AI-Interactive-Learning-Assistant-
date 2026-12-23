@@ -132,8 +132,10 @@ def documents_without_topics(course: str, store=None) -> list[str]:
             if d["course"] == course and d["document"] not in done]
 
 
-def delete_topics(course: str) -> int:
+def delete_topics(course: str, document: Optional[str] = None) -> int:
     with LOCK, closing(connect()) as con, con:
+        if document:
+            return con.execute("DELETE FROM topics WHERE course = ? AND document = ?", [course, document]).rowcount
         return con.execute("DELETE FROM topics WHERE course = ?", [course]).rowcount
 
 

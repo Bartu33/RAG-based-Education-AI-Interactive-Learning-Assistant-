@@ -65,6 +65,7 @@ def fix_markdown(text: str) -> str:
     (\[ ... \] or $$ ... $$) on lines of its own, which Streamlit needs to draw it with KaTeX
     (otherwise the LaTeX shows as text or as a red error)."""
     t = text or ""
+    t = re.sub(r"([^\s`])[ \t]*```(\w*)[ \t]*(?=\n|$)", r"\1\n```\2", t)   # a code fence needs a line of its own
     t = re.sub(r"(?<!\\)\\\[(.+?)(?<!\\)\\\]", lambda m: "$$" + m.group(1) + "$$", t, flags=re.S)
     t = re.sub(r"\\\((.+?)\\\)", lambda m: "$" + m.group(1).strip() + "$", t, flags=re.S)
     t = re.sub(r"\$\$(.+?)\$\$", lambda m: _display_math(m.group(1)), t, flags=re.S)

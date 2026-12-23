@@ -7,6 +7,10 @@ llm:
     groq: openai/gpt-oss-120b   # llama-3.3-70b-versatile was retired by Groq on 2026-08-16
     openai: gpt-4o-mini
     ollama: mistral
+  vision:                     # models that read images: "questions about figures". Tried in this order;
+    groq: qwen/qwen3.8-27b    # a provider without an API key is skipped; a list [a, b] = b is the backup
+    openai: gpt-4o-mini
+    ollama: null              # privacy mode: e.g. qwen2.5vl:7b (ollama pull qwen2.5vl:7b); null = none
   reasoning_effort:           # only for reasoning models; the provider must accept the parameter
     groq: low                 # low | medium | high
   reasoning_extra_tokens: 1024  # added to max_tokens so hidden reasoning cannot eat the answer

@@ -34,12 +34,14 @@ class LLMProvider:
         self._client = OpenAI(base_url=cfg["base_urls"][name], api_key=key, timeout=60.0)
 
     def chat(self, messages: list[dict], temperature: Optional[float] = None,
-             max_tokens: Optional[int] = None, json_mode: bool = False) -> str:
+             max_tokens: Optional[int] = None, json_mode: bool = False, model: Optional[str] = None) -> str:
+        """model: another model of the same provider (e.g. one that reads images); the provider's
+        reasoning setting is then not sent."""
         cfg = get_config()["llm"]
         max_tokens = max_tokens or cfg["max_tokens"]
-        kwargs = dict(model=self.model, messages=messages,
+        kwargs = dict(model=model or self.model, messages=messages,
                       temperature=cfg["temperature"] if temperature is None else temperature)
-        if self.reasoning_effort:  # reasoning tokens count against the limit, so leave room for them
+        if self.reasoning_effort and not model:  # reasoning tokens count against the limit, so leave room for them
             kwargs["reasoning_effort"] = self.reasoning_effort
             max_tokens += cfg.get("reasoning_extra_tokens", 1024)
         kwargs["max_tokens"] = max_tokens
@@ -146,9 +148,17 @@ def stream_with_fallback(messages: list[dict], provider: Optional[str] = None,
     yield text
 
 
+def as_text(value) -> str:
+    """A field the model should have written as text; a list of steps becomes a numbered list."""
+    if isinstance(value, (list, tuple)):
+        items = [re.sub(r"^\s*\d+[.)]\s+", "", str(v).strip()) for v in value if str(v).strip()]
+        return "\n".join(f"{i}. {v}" for i, v in enumerate(items, 1))
+    return "" if value is None else str(value)
+
+
 def parse_json(text: str) -> dict:
-    """Extract the first JSON object from an LLM reply (handles ``` fences)."""
-    text = re.sub(r"```(?:json)?", "", text).strip()
+    """Extract the first JSON object from an LLM reply. ``` fences around it are skipped by the brace
+    search; those inside its strings are code blocks of a question and must stay."""
     start, end = text.find("{"), text.rfind("}")
     if start == -1 or end == -1:
         raise ValueError("No JSON object found in LLM output")

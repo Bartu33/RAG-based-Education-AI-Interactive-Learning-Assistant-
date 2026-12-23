@@ -93,6 +93,10 @@ def delete_course(course: str, lecture: Optional[int] = None) -> int:
     return _call("DELETE", f"/courses/{course}", params=params)["deleted"]
 
 
+def delete_document(course: str, document: str) -> int:
+    return _call("DELETE", "/documents", params={"course": course, "document": document})["deleted"]
+
+
 def clear_index() -> dict:
     return _call("DELETE", "/index")
 
@@ -124,12 +128,20 @@ def ask(question: str, course: str, lecture: Optional[int] = None,
 
 def generate_questions(course: str, lecture: Optional[int], counts: dict[str, int],
                        difficulty: str, provider: Optional[str] = None,
-                       topic: Optional[str] = None, exam_ids: Optional[list[str]] = None) -> list[dict]:
+                       topic: Optional[str] = None, exam_ids: Optional[list[str]] = None,
+                       figures: int = 0, notes: Optional[list] = None) -> list[dict]:
     """counts: questions per type, e.g. {"Multiple Choice": 5, "True/False": 1}.
-    exam_ids: past exams whose question style to imitate."""
+    exam_ids: past exams whose question style to imitate. figures: extra questions about figures;
+    `notes` receives the backend's remarks (e.g. why fewer figure questions came back)."""
     body = {"course": course, "lecture": lecture, "counts": counts, "topic": topic,
             "difficulty": difficulty, "provider": provider, "exam_ids": exam_ids or None}
-    return _call("POST", "/generate", json=body)["questions"]
+    if figures:
+        body["figures"] = figures
+    # figure questions take several calls each and may wait for the provider's per-minute limit
+    r = _call("POST", "/generate", json=body, **({"timeout": LONG} if figures else {}))
+    if notes is not None:
+        notes.extend(r.get("notes") or [])
+    return r["questions"]
 
 
 # --- past exams (instructor's question style) ---
@@ -175,6 +187,17 @@ def study_page_image(course: str, document: str, page: int, zoom: float = 1.5) -
         except ValueError:
             detail = r.text
         raise ApiError(str(detail or r.reason_phrase), r.status_code)
+    return r.content
+
+
+def figure_image(course: str, document: str, page: int) -> bytes:
+    """PNG of the figure a generated question is about."""
+    try:
+        r = _http().get("/figure", params={"course": course, "document": document, "page": page})
+    except httpx.HTTPError:
+        raise ApiError(f"Cannot reach the backend at {BASE_URL}.")
+    if r.status_code >= 400:
+        raise ApiError("The figure could not be loaded.", r.status_code)
     return r.content
 
 

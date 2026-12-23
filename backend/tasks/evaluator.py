@@ -12,6 +12,9 @@ from backend.retrieval.retriever import retrieve
 from backend.schemas import format_location
 
 _WORD = re.compile(r"\w+", re.UNICODE)
+RELEVANT = 0.7          # relevance from this value up: no penalty; below it the total shrinks in proportion
+OFF_TOPIC = 0.2         # relevance below this: no points at all
+EMB_FLOOR = 0.35        # BGE-m3 cosine of unrelated texts of the same language is about this high
 
 
 def _clip(x: float) -> float:
@@ -43,8 +46,9 @@ def concept_coverage(answer: str, concepts: list) -> Optional[float]:
 
 
 def terminology_score(answer: str, context: str) -> float:
-    """Deterministic: mean of TF-IDF cosine and embedding cosine between answer and course context.
-    Raw similarity scale, so calibrate against expert labels (WP4)."""
+    """Deterministic: mean of TF-IDF cosine and embedding cosine between the answer and the expected
+    content (model answer + the most relevant excerpts). The embedding cosine is rescaled above
+    EMB_FLOOR, so an unrelated text in the same language no longer gets about half the points."""
     from sklearn.feature_extraction.text import TfidfVectorizer
     try:
         m = TfidfVectorizer().fit_transform([context, answer])
@@ -52,7 +56,14 @@ def terminology_score(answer: str, context: str) -> float:
     except ValueError:  # empty vocabulary
         tfidf = 0.0
     emb = embed_texts([answer, context])
-    return _clip(0.5 * tfidf + 0.5 * float(np.dot(emb[0], emb[1])))
+    emb_sim = _clip((float(np.dot(emb[0], emb[1])) - EMB_FLOOR) / (1 - EMB_FLOOR))
+    return _clip(0.5 * tfidf + 0.5 * emb_sim)
+
+
+def relevance_factor(relevance: float) -> float:
+    """1 for an answer that addresses the question; shrinks to 0 for an off-topic one (below
+    OFF_TOPIC it is 0: restating the question or a stray symbol earns nothing)."""
+    return 0.0 if relevance < OFF_TOPIC else _clip(relevance / RELEVANT)
 
 
 def evaluate_answer(question: str, student_answer: str, course: str,
@@ -67,11 +78,17 @@ def evaluate_answer(question: str, student_answer: str, course: str,
                                  provider=resolve_provider_name(provider),
                                  temperature=0.0, max_tokens=900, json_mode=True)
     data = parse_json(text)
+    relevance = _clip(float(data.get("relevance", 1)))   # older graders without the field: no penalty
     accuracy = _clip(float(data.get("factual_accuracy", 0)))
     completeness = _clip(float(data.get("completeness", 0)))
     coverage = concept_coverage(student_answer, data.get("key_concepts", []))
     coverage = completeness if coverage is None else coverage
-    terminology = terminology_score(student_answer, "\n".join(c["text"] for c in chunks))
+    # compared with the model answer and with the best excerpts separately: a short exact answer
+    # (e.g. a one-line prototype) matches the model answer, not a long excerpt
+    terminology = max(terminology_score(student_answer, t) for t in
+                      ([reference_answer] if reference_answer else []) + ["\n".join(c["text"] for c in chunks[:2])])
+    # a correct and complete answer is not penalised for its wording
+    terminology = max(terminology, min(accuracy, completeness))
 
     w = get_config()["rubric"]
     dims = [
@@ -81,8 +98,16 @@ def evaluate_answer(question: str, student_answer: str, course: str,
         {"name": "Completeness", "weight": w["completeness"], "score": round(completeness, 2)},
     ]
     feedback = data.get("feedback", [])
+    feedback = feedback if isinstance(feedback, list) else [str(feedback)]
+    factor = relevance_factor(relevance)
+    for d in dims:   # the bars show the same reduction as the total
+        d["score"] = round(d["score"] * factor, 2)
+    if factor < 1:
+        feedback = [f"The answer only partly addresses the question (relevance {relevance:.0%}), so the "
+                    "score is reduced." if factor > 0 else
+                    "The answer does not address this question, so it gets no points."] + feedback
     return {"total": round(sum(d["weight"] * d["score"] for d in dims) * 100),
-            "dims": dims,
-            "feedback": feedback if isinstance(feedback, list) else [str(feedback)],
+            "dims": dims, "relevance": round(relevance, 2),
+            "feedback": feedback,
             "source": format_location(chunks[0]["metadata"]),
             "follow_up_question": data.get("follow_up_question", "")}

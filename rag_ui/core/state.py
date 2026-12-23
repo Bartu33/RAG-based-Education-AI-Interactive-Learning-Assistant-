@@ -155,6 +155,20 @@ def render_evaluation(r: dict, rating_id: Optional[str] = None, question: str = 
         feedback_widget("evaluation", rating_id, {"question": question, "score": r["total"]})
 
 
+@st.cache_data(show_spinner=False, max_entries=256)
+def _figure_png(course: str, document: str, page: int) -> bytes:
+    return api.figure_image(course, document, page)
+
+
+def show_figure(course: str, figure: dict) -> None:
+    """The figure a question is about, cut out of its page (Question Generation, My Results)."""
+    document, page = figure["document"], figure["page"]
+    try:
+        st.image(_figure_png(course, document, page), caption=f"Figure from {document}, page {page}", width=520)
+    except ApiError:   # e.g. the document was deleted since
+        st.caption(f":material/image: This question is about the figure on page {page} of {document}.")
+
+
 def token() -> str:
     return st.session_state.auth["token"]
 

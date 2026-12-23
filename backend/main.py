@@ -59,6 +59,7 @@ class GenerateRequest(BaseModel):
     counts: Optional[dict[str, int]] = None   # {"Multiple Choice": 5, "True/False": 1, ...}
     topic: Optional[str] = None               # focus the test on this topic (optional)
     exam_ids: Optional[list[str]] = None      # past exams whose style to imitate (optional)
+    figures: int = 0                          # extra questions about figures (needs an image model)
     types: list[str] = []                     # older form: types + n, cycled
     n: int = 5
     difficulty: str = "Medium"
@@ -211,6 +212,19 @@ def update_chunk(chunk_id: str, body: ChunkUpdate):
 @app.get("/documents")
 def documents():
     return {"documents": get_store().list_documents()}
+
+
+@app.delete("/documents")
+def delete_document(course: str, document: str):
+    """Remove one document from a course (e.g. uploaded to the wrong one), with its topics."""
+    from backend import personalization as pz
+    from backend.indexing.vectorstore import and_filter
+    deleted = get_store().delete_where(and_filter([{"course": {"$eq": course}}, {"document": {"$eq": document}}]))
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"{document} is not indexed in {course}")
+    if pz.delete_topics(course, document):
+        pz.retag_tests(course)     # answered questions no longer count for a topic that is gone
+    return {"deleted": deleted}
 
 
 @app.post("/ingest")
@@ -419,12 +433,25 @@ def study_chat(req: StudyRequest):
 def generate(req: GenerateRequest):
     from backend.tasks.question_gen import generate_questions
     try:
-        return {"questions": generate_questions(req.course, req.lecture, req.types, req.n,
-                                                req.difficulty, req.provider,
-                                                counts=req.counts, topic=req.topic,
-                                                exam_ids=req.exam_ids)}
+        notes: list[str] = []
+        qs = generate_questions(req.course, req.lecture, req.types, req.n, req.difficulty, req.provider,
+                                counts=req.counts, topic=req.topic, exam_ids=req.exam_ids,
+                                figures=req.figures, notes=notes)
+        return {"questions": qs, "notes": notes}
     except Exception as exc:  # noqa: BLE001
         raise _http(exc)
+
+
+@app.get("/figure")
+def figure(course: str, document: str, page: int = Query(1, ge=1)):
+    """The figure of a PDF page / slide as PNG (shown next to a generated question about it)."""
+    from fastapi.responses import Response
+    from backend.tasks.figures import render_figure
+    try:
+        png = render_figure(course, document, page)
+    except Exception as exc:  # noqa: BLE001
+        raise _study_error(exc)
+    return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
 
 
 # --- past exams: the instructor's question style, used by /generate ---
