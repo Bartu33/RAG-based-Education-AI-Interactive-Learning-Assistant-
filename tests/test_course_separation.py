@@ -1,6 +1,8 @@
 """Questions come only from the chosen course (real ChromaDB with two courses); removing one document;
 code blocks in generated questions survive."""
 import json
+import sys
+from pathlib import Path
 
 import numpy as np
 import pymupdf
@@ -12,6 +14,7 @@ from backend.llm.providers import parse_json  # noqa: E402
 from backend.schemas import Segment  # noqa: E402
 from backend.tasks import figure_questions as fq, figures, question_gen as qg  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rag_ui"))
 CODE = "What does this print?\n```cpp\n#include <iostream>\nint main() {\n  return 0;\n}\n```"
 
 
@@ -69,12 +72,13 @@ def test_code_blocks_inside_json_are_kept():
     assert parse_json("```json\n" + json.dumps({"q": CODE}) + "\n```")["q"] == CODE
 
 
-def test_code_fences_are_put_on_their_own_line_and_kept_in_steps():
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rag_ui"))
-    from core.board import fix_markdown
+def test_code_blocks_stay_inside_their_step():
     from core.steps import as_list
+    assert as_list("1. Read:\n```cpp\nint x;\n```\n2. Done.") == "1. Read:\n   ```cpp\n   int x;\n   ```\n2. Done."
+
+
+def test_code_fences_are_put_on_their_own_line():
+    pytest.importorskip("streamlit")      # core.board draws the page; CI installs only the backend
+    from core.board import fix_markdown
     assert fix_markdown("Output? ```cpp\nint x;```") == "Output?\n```cpp\nint x;\n```"
     assert fix_markdown(CODE) == CODE
-    assert as_list("1. Read:\n```cpp\nint x;\n```\n2. Done.") == "1. Read:\n   ```cpp\n   int x;\n   ```\n2. Done."
